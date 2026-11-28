@@ -215,3 +215,18 @@ def test_admin_reset_creates_new_admin(tmp_path, monkeypatch):
     assert r.status_code == 200 and r.json()["user"]["role"] == "Admin" and r.json()["user"]["mustChange"] is True
     assert login(TestClient(m.app), "boss", PW).status_code == 200  # existing admin untouched
     sys.modules.pop("app", None)
+
+
+def test_admin_reset_can_create_cco(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCT_DATA", str(tmp_path))
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    sys.modules.pop("app", None)
+    m = importlib.import_module("app")
+    assert TestClient(m.app).post("/api/setup", json={"username": "boss", "name": "Boss", "password": PW}, headers=H).status_code == 200
+    monkeypatch.setenv("CCT_ADMIN_RESET_USER", "newcco")
+    monkeypatch.setenv("CCT_ADMIN_RESET_PASSWORD", "T3mp!Recovery#Pw")
+    monkeypatch.setenv("CCT_ADMIN_RESET_ROLE", "CCO")
+    m.admin_reset_from_env()
+    r = login(TestClient(m.app), "newcco", "T3mp!Recovery#Pw")
+    assert r.status_code == 200 and r.json()["user"]["role"] == "CCO"
+    sys.modules.pop("app", None)

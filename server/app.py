@@ -490,10 +490,14 @@ def admin_reset_from_env():
         if not re.fullmatch(r"[A-Za-z0-9._@-]{3,40}", un):
             seclog(un, "Admin reset failed", "Invalid username for a new Admin")
             return
+        role = os.environ.get("CCT_ADMIN_RESET_ROLE", "Admin").strip() or "Admin"
+        if role not in ("Admin", "CCO", "Reviewer", "Tester", "Viewer"):
+            seclog(un, "Admin reset failed", "Invalid role for new account")
+            return
         h, salt = hash_pw(pw)
-        DB.execute("INSERT INTO users(username,name,role,pw_hash,pw_salt,must_change,created_at) VALUES(?,?,?,?,?,1,?)", (un, "Recovery Admin", "Admin", h, salt, now_iso()))
-        seclog(un, "Admin reset applied", marker, "host-environment: new Admin created")
-        print(f"[recovery] Created new Admin '{un}'. Remove CCT_ADMIN_RESET_PASSWORD now.", flush=True)
+        DB.execute("INSERT INTO users(username,name,role,pw_hash,pw_salt,must_change,created_at) VALUES(?,?,?,?,?,1,?)", (un, "Recovery " + role, role, h, salt, now_iso()))
+        seclog(un, "Admin reset applied", marker, f"host-environment: new {role} created")
+        print(f"[recovery] Created new {role} '{un}'. Remove CCT_ADMIN_RESET_PASSWORD now.", flush=True)
         return
     admins = DB.execute("SELECT * FROM users WHERE role='Admin' AND (?='' OR username=? COLLATE NOCASE)", (un, un)).fetchall()
     if len(admins) != 1:
