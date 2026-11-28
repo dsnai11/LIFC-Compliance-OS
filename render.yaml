@@ -1,0 +1,19 @@
+# Render Blueprint: LIFC Compliance OS (web + API in one service, SQLite and evidence on a persistent disk).
+services:
+  - type: web
+    name: lifc-compliance-os
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter            # persistent disks are not available on the free plan
+    region: singapore
+    numInstances: 1          # SQLite + in-process lock: keep a single instance
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: CCT_SETUP_TOKEN
+        sync: false          # you enter this in Render; required to create the first administrator
+    disk:
+      name: compliance-data
+      mountPath: /data
+      sizeGB: 5
