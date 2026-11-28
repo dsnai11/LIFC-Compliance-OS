@@ -470,6 +470,46 @@ def state_response(u, st, rev):
     return {"rev": rev, "state": st, "user": {"username": u["username"], "name": u["name"], "role": u["role"]}}
 
 
+# ------------------------------------------------------------------ admin password recovery
+def admin_reset_from_env():
+    """Break-glass recovery for a forgotten Admin password, driven by environment variables on the host.
+    Set CCT_ADMIN_RESET_PASSWORD and CCT_ADMIN_RESET_USER (an existing Admin is reset; an unused name creates a new Admin), restart, sign in,
+    choose a new password, then delete the variables. It applies once per distinct value."""
+    pw = os.environ.get("CCT_ADMIN_RESET_PASSWORD", "")
+    if not pw:
+        return
+    un = os.environ.get("CCT_ADMIN_RESET_USER", "").strip()
+    marker = hashlib.sha256(f"{un.lower()}\n{pw}".encode()).hexdigest()
+    if DB.execute("SELECT 1 FROM seclog WHERE event='Admin reset applied' AND detail=?", (marker,)).fetchone():
+        return
+    err = check_policy(pw)
+    if err:
+        seclog(un, "Admin reset failed", "Password does not meet policy: " + err)
+        return
+    if un and not DB.execute("SELECT 1 FROM users WHERE username=?", (un,)).fetchone():
+        if not re.fullmatch(r"[A-Za-z0-9._@-]{3,40}", un):
+            seclog(un, "Admin reset failed", "Invalid username for a new Admin")
+            return
+        h, salt = hash_pw(pw)
+        DB.execute("INSERT INTO users(username,name,role,pw_hash,pw_salt,must_change,created_at) VALUES(?,?,?,?,?,1,?)", (un, "Recovery Admin", "Admin", h, salt, now_iso()))
+        seclog(un, "Admin reset applied", marker, "host-environment: new Admin created")
+        print(f"[recovery] Created new Admin '{un}'. Remove CCT_ADMIN_RESET_PASSWORD now.", flush=True)
+        return
+    admins = DB.execute("SELECT * FROM users WHERE role='Admin' AND (?='' OR username=? COLLATE NOCASE)", (un, un)).fetchall()
+    if len(admins) != 1:
+        seclog(un, "Admin reset failed", "Set CCT_ADMIN_RESET_USER to an existing Admin username" if not admins or not un else "Ambiguous Admin account")
+        return
+    u = admins[0]
+    h, salt = hash_pw(pw)
+    DB.execute("UPDATE users SET pw_hash=?, pw_salt=?, must_change=1, active=1, failed=0, locked_until=0 WHERE id=?", (h, salt, u["id"]))
+    DB.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+    seclog(u["username"], "Admin reset applied", marker, "host-environment")
+    print(f"[recovery] Password reset for Admin '{u['username']}'. Remove CCT_ADMIN_RESET_PASSWORD now.", flush=True)
+
+
+admin_reset_from_env()
+
+
 # ------------------------------------------------------------------ auth API
 @app.get("/api/bootstrap")
 def bootstrap():

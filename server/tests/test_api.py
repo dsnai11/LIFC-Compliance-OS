@@ -168,3 +168,50 @@ def test_setup_token_and_health(tmp_path, monkeypatch):
     assert c.post("/api/setup", json={**body, "setupToken": "wrong"}, headers=H).status_code == 403
     assert c.post("/api/setup", json={**body, "setupToken": "s3cret-token"}, headers=H).status_code == 200
     sys.modules.pop("app", None)
+
+
+def test_admin_reset_from_env_applies_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCT_DATA", str(tmp_path))
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    sys.modules.pop("app", None)
+    m = importlib.import_module("app")
+    c = TestClient(m.app)
+    assert c.post("/api/setup", json={"username": "boss", "name": "Boss", "password": PW}, headers=H).status_code == 200
+    NEW = "N3w!Recovery#Pass"
+    # bad password (policy) -> not applied
+    monkeypatch.setenv("CCT_ADMIN_RESET_PASSWORD", "weak")
+    m.admin_reset_from_env()
+    assert login(c, "boss", PW).status_code == 200
+    # wrong user -> not applied
+    monkeypatch.setenv("CCT_ADMIN_RESET_PASSWORD", NEW)
+    monkeypatch.setenv("CCT_ADMIN_RESET_USER", "nobody")
+    m.admin_reset_from_env()
+    assert login(c, "boss", NEW).status_code == 401
+    # correct -> applied, must change password, old password dead
+    monkeypatch.setenv("CCT_ADMIN_RESET_USER", "boss")
+    m.admin_reset_from_env()
+    c2 = TestClient(m.app)
+    r = login(c2, "boss", NEW)
+    assert r.status_code == 200 and r.json()["user"]["mustChange"] is True
+    assert login(TestClient(m.app), "boss", PW).status_code == 401
+    # same value on next start does not reset again after the admin chose a new password
+    assert c2.post("/api/password", json={"old": NEW, "new": "Chosen!Pass1234"}, headers=H).status_code == 200
+    m.admin_reset_from_env()
+    assert login(TestClient(m.app), "boss", "Chosen!Pass1234").status_code == 200
+    sys.modules.pop("app", None)
+
+
+def test_admin_reset_creates_new_admin(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCT_DATA", str(tmp_path))
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    sys.modules.pop("app", None)
+    m = importlib.import_module("app")
+    c = TestClient(m.app)
+    assert c.post("/api/setup", json={"username": "boss", "name": "Boss", "password": PW}, headers=H).status_code == 200
+    monkeypatch.setenv("CCT_ADMIN_RESET_USER", "newadmin")
+    monkeypatch.setenv("CCT_ADMIN_RESET_PASSWORD", "T3mp!Recovery#Pw")
+    m.admin_reset_from_env()
+    r = login(TestClient(m.app), "newadmin", "T3mp!Recovery#Pw")
+    assert r.status_code == 200 and r.json()["user"]["role"] == "Admin" and r.json()["user"]["mustChange"] is True
+    assert login(TestClient(m.app), "boss", PW).status_code == 200  # existing admin untouched
+    sys.modules.pop("app", None)
